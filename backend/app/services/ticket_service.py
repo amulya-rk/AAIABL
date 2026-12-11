@@ -4,7 +4,7 @@ from typing import Optional, List, Dict, Any
 from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import desc, func, or_
 from app.db.models import (
-    Ticket, ConversationMessage, TicketAssignment, AgentLog, User, Approval
+    Ticket, ConversationMessage, TicketAssignment, AgentLog, User
 )
 from app.schemas import TicketUpdate
 from app.core.logging import logger, mask_pii

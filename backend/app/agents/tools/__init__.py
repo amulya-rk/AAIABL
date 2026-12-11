@@ -4,7 +4,6 @@ from app.services.rag_service import rag_service
 from app.services.order_service import OrderService
 from app.services.ticket_service import TicketService
 from app.schemas import TicketUpdate
-from app.core.logging import logger
 
 def search_kb_tool(query: str, top_k: int = 4, category: Optional[str] = None) -> List[Dict[str, Any]]:
     """Retrieves relevant policy documents from knowledge base vector index."""

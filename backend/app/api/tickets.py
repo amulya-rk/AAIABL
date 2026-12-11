@@ -7,7 +7,7 @@ from app.schemas import (
     TicketCreate, TicketUpdate, TicketOut, TicketDetailOut,
     MessageOut, AgentLogOut, ApprovalOut, AssignmentOut, TicketReplyCreate
 )
-from app.api.deps import get_current_user, get_current_staff
+from app.api.deps import get_current_user
 from app.services.ticket_service import TicketService
 
 router = APIRouter(prefix="/tickets", tags=["Tickets"])

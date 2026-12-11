@@ -1,8 +1,8 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.db.session import get_db
-from app.db.models import User, Ticket
+from app.db.models import User
 from app.schemas import AgentLogOut, ChatResponse, TicketEscalateRequest, TicketAssignRequest
 from app.api.deps import get_current_user, get_current_staff
 from app.services.ticket_service import TicketService

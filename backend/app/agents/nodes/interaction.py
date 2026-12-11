@@ -1,7 +1,6 @@
 from app.agents.state import SupportAgentState
 from app.agents.nodes.logger_decorator import log_agent_node
 from app.services.llm_service import llm_service
-from app.core.logging import logger
 
 @log_agent_node("interaction")
 def interaction_node(state: SupportAgentState) -> SupportAgentState:

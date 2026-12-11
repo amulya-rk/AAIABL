@@ -2,7 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 from app.db.session import init_db, SessionLocal
-from app.db.models import MockOrder, Approval, Ticket
+from app.db.models import MockOrder
 from app.services.llm_service import llm_service
 
 

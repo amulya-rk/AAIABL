@@ -1,4 +1,3 @@
-import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,7 +5,6 @@ from fastapi.responses import JSONResponse
 from app.core.config import settings
 from app.core.logging import logger
 from app.db.session import init_db
-from app.services.rag_service import rag_service
 from app.api import auth, chat, tickets, kb, approvals, metrics, agent
 
 # Initialize DB on module load

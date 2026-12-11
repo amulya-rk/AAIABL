@@ -3,7 +3,6 @@ import {
   MessageSquare,
   ShieldCheck,
   Zap,
-  BookOpen,
   ArrowRight,
   Database,
   Layers,

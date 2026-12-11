@@ -1,10 +1,8 @@
 from app.agents.state import SupportAgentState
 from app.agents.nodes.logger_decorator import log_agent_node
 from app.db.session import SessionLocal
-from app.db.models import Ticket
 from app.services.ticket_service import TicketService
 from app.schemas import TicketUpdate
-from app.core.logging import logger
 
 @log_agent_node("classification")
 def classification_node(state: SupportAgentState) -> SupportAgentState:

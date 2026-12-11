@@ -4,7 +4,6 @@ from app.agents.tools import get_order_status_tool, request_refund_tool, request
 from app.services.llm_service import llm_service
 from app.db.session import SessionLocal
 from app.db.models import User
-from app.core.logging import logger
 
 @log_agent_node("resolution")
 def resolution_node(state: SupportAgentState) -> SupportAgentState:

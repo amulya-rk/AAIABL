@@ -8,8 +8,7 @@ import {
   CheckCircle,
   AlertTriangle,
   Clock,
-  Sparkles,
-  ArrowRight
+  Sparkles
 } from "lucide-react";
 
 interface AgentTraceTimelineProps {

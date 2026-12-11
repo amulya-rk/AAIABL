@@ -1,6 +1,6 @@
 import datetime
 import hashlib
-from typing import Optional, Union, Any
+from typing import Optional
 import bcrypt
 from jose import jwt, JWTError
 from app.core.config import settings

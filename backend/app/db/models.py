@@ -1,9 +1,8 @@
 import datetime
 import uuid
 import json
-from typing import Optional, List
 from sqlalchemy import (
-    Column, String, Text, Integer, Float, DateTime, ForeignKey, Boolean
+    Column, String, Text, Integer, Float, DateTime, ForeignKey
 )
 from sqlalchemy.orm import declarative_base, relationship
 

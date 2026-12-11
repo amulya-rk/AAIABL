@@ -1,6 +1,6 @@
 import time
 import functools
-from typing import Callable, Any
+from typing import Callable
 from app.db.session import SessionLocal
 from app.services.ticket_service import TicketService
 from app.core.logging import logger, mask_pii

@@ -4,8 +4,6 @@ from app.agents.tools import assign_ticket_tool, update_ticket_tool
 from app.services.llm_service import llm_service
 from app.services.ticket_service import TicketService
 from app.db.session import SessionLocal
-from app.db.models import User
-from app.core.logging import logger
 
 @log_agent_node("escalation")
 def escalation_node(state: SupportAgentState) -> SupportAgentState:

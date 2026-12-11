@@ -3,8 +3,8 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.db.session import get_db
-from app.db.models import User, Approval, Ticket, MockOrder
-from app.schemas import ApprovalOut, ApprovalDecision, TicketUpdate
+from app.db.models import User, Approval, MockOrder
+from app.schemas import ApprovalOut, ApprovalDecision
 from app.api.deps import get_current_staff
 from app.services.ticket_service import TicketService
 from app.core.logging import logger
