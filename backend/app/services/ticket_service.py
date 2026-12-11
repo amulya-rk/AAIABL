@@ -1,19 +1,28 @@
 import datetime
 import json
 from typing import Optional, List, Dict, Any
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import desc, func, or_
 from app.db.models import (
     Ticket, ConversationMessage, TicketAssignment, AgentLog, User, Approval
 )
 from app.schemas import TicketUpdate
-from app.core.logging import logger
+from app.core.logging import logger, mask_pii
 
 class TicketService:
     @staticmethod
     def generate_next_ticket_id(db: Session) -> str:
-        count = db.query(Ticket).count()
-        return f"T-{1001 + count}"
+        existing_ids = [row[0] for row in db.query(Ticket.id).all()]
+        max_num = 1000
+        for tid in existing_ids:
+            if tid and tid.startswith("T-"):
+                try:
+                    num = int(tid.split("-", 1)[1])
+                    if num > max_num:
+                        max_num = num
+                except ValueError:
+                    pass
+        return f"T-{max_num + 1}"
 
     @classmethod
     def create_ticket(
@@ -60,7 +69,18 @@ class TicketService:
 
     @staticmethod
     def get_ticket(db: Session, ticket_id: str) -> Optional[Ticket]:
-        return db.query(Ticket).filter(Ticket.id == ticket_id).first()
+        return (
+            db.query(Ticket)
+            .options(
+                selectinload(Ticket.customer),
+                selectinload(Ticket.messages).selectinload(ConversationMessage.sender),
+                selectinload(Ticket.agent_logs),
+                selectinload(Ticket.approvals),
+                selectinload(Ticket.assignments).selectinload(TicketAssignment.assignee),
+            )
+            .filter(Ticket.id == ticket_id)
+            .first()
+        )
 
     @staticmethod
     def list_tickets(
@@ -74,7 +94,11 @@ class TicketService:
         limit: int = 100,
         offset: int = 0
     ) -> List[Ticket]:
-        query = db.query(Ticket)
+        query = db.query(Ticket).options(
+            selectinload(Ticket.customer),
+            selectinload(Ticket.messages),
+            selectinload(Ticket.assignments).selectinload(TicketAssignment.assignee),
+        )
 
         # Row-level ownership check: customers only see their own tickets
         if current_user.role == "customer":
@@ -154,9 +178,16 @@ class TicketService:
         assigned_by: str = "ai",
         reason: Optional[str] = None
     ) -> TicketAssignment:
+        # Mark prior active assignments on this ticket as reassigned
+        db.query(TicketAssignment).filter(
+            TicketAssignment.ticket_id == ticket_id,
+            TicketAssignment.status == "active",
+        ).update({"status": "reassigned"})
+
         ticket = db.query(Ticket).filter(Ticket.id == ticket_id).first()
         if ticket:
-            ticket.status = "assigned"
+            if ticket.status not in ["resolved", "closed"]:
+                ticket.status = "assigned"
             ticket.updated_at = datetime.datetime.now(datetime.timezone.utc)
 
         assignment = TicketAssignment(
@@ -174,6 +205,29 @@ class TicketService:
         return assignment
 
     @staticmethod
+    def select_least_loaded_staff(db: Session, preferred_role: str = "agent") -> Optional[User]:
+        """Select the staff member with the lowest active ticket workload."""
+        candidates = db.query(User).filter(User.role == preferred_role).all()
+        if not candidates:
+            candidates = db.query(User).filter(User.role.in_(["agent", "admin"])).all()
+        if not candidates:
+            return None
+
+        workload_rows = (
+            db.query(TicketAssignment.assigned_to, func.count(TicketAssignment.id))
+            .join(Ticket, Ticket.id == TicketAssignment.ticket_id)
+            .filter(
+                TicketAssignment.status == "active",
+                Ticket.status.notin_(["resolved", "closed"]),
+            )
+            .group_by(TicketAssignment.assigned_to)
+            .all()
+        )
+        workload_map = {uid: cnt for uid, cnt in workload_rows}
+        candidates.sort(key=lambda u: workload_map.get(u.id, 0))
+        return candidates[0]
+
+    @staticmethod
     def log_agent_action(
         db: Session,
         ticket_id: str,
@@ -187,11 +241,13 @@ class TicketService:
         tokens_used: int = 0,
         error: Optional[str] = None
     ) -> AgentLog:
+        safe_in = mask_pii(input_summary)[:1000] if input_summary else None
+        safe_out = mask_pii(output_summary)[:1000] if output_summary else None
         log = AgentLog(
             ticket_id=ticket_id,
             agent_name=agent_name,
-            input_summary=input_summary[:1000] if input_summary else None,
-            output_summary=output_summary[:1000] if output_summary else None,
+            input_summary=safe_in,
+            output_summary=safe_out,
             tool_called=tool_called,
             decision=decision,
             confidence=confidence,

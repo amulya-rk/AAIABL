@@ -1,43 +1,72 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { api, Ticket } from "@/lib/api";
-import { getStoredUser, User } from "@/lib/auth";
+import { getStoredUser, setAuthSession, User } from "@/lib/auth";
 import {
   Ticket as TicketIcon,
   Search,
   Filter,
-  CheckCircle2,
-  Clock,
-  AlertCircle,
   ExternalLink,
-  PlusCircle
+  PlusCircle,
+  Lock,
+  AlertCircle
 } from "lucide-react";
 
 export default function CustomerTicketsPage() {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
   const [user, setUser] = useState<User | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
 
   useEffect(() => {
-    setUser(getStoredUser());
-    loadTickets();
-  }, [statusFilter]);
+    const syncAuth = () => {
+      setUser(getStoredUser());
+      setAuthChecked(true);
+    };
+    syncAuth();
+    window.addEventListener("auth-changed", syncAuth);
+    return () => window.removeEventListener("auth-changed", syncAuth);
+  }, []);
 
-  const loadTickets = async () => {
+  const loadTickets = useCallback(async () => {
+    if (!user) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+    setError(null);
     try {
       const data = await api.listTickets({
         status: statusFilter !== "all" ? statusFilter : undefined,
+        category: categoryFilter !== "all" ? categoryFilter : undefined,
       });
       setTickets(data);
-    } catch (err) {
-      console.error("Failed to load tickets:", err);
+    } catch (err: any) {
+      setError(err.message || "Failed to load tickets.");
     } finally {
       setLoading(false);
+    }
+  }, [user, statusFilter, categoryFilter]);
+
+  useEffect(() => {
+    if (authChecked) {
+      loadTickets();
+    }
+  }, [authChecked, loadTickets]);
+
+  const handleDemoLogin = async () => {
+    try {
+      const res = await api.login("customer@example.com", "customer123");
+      setAuthSession(res.access_token, res.user);
+      setUser(res.user);
+    } catch (err: any) {
+      setError(err.message || "Demo login failed.");
     }
   };
 
@@ -80,6 +109,34 @@ export default function CustomerTicketsPage() {
     }
   };
 
+  if (authChecked && !user) {
+    return (
+      <div className="max-w-lg mx-auto my-12 bg-white p-8 rounded-2xl border border-slate-200 shadow-sm text-center space-y-4">
+        <div className="w-12 h-12 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center mx-auto">
+          <Lock className="w-6 h-6" />
+        </div>
+        <h2 className="text-xl font-bold text-slate-900">Sign in to View Your Tickets</h2>
+        <p className="text-sm text-slate-600">
+          Your support ticket history is protected by row-level access control.
+        </p>
+        <div className="flex flex-wrap justify-center gap-3 pt-2">
+          <button
+            onClick={handleDemoLogin}
+            className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold shadow-sm transition"
+          >
+            Sign in as Demo Customer
+          </button>
+          <Link
+            href="/login"
+            className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-sm font-semibold transition"
+          >
+            Go to Login
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -96,8 +153,15 @@ export default function CustomerTicketsPage() {
         </Link>
       </div>
 
+      {error && (
+        <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-medium border border-rose-200 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4" />
+          <span>{error}</span>
+        </div>
+      )}
+
       {/* Filter and Search Bar */}
-      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
         <div className="relative flex-1 min-w-[240px]">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
           <input
@@ -109,7 +173,7 @@ export default function CustomerTicketsPage() {
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <Filter className="w-4 h-4 text-slate-400" />
           <select
             value={statusFilter}
@@ -121,14 +185,29 @@ export default function CustomerTicketsPage() {
             <option value="in_progress_ai">In Progress (AI)</option>
             <option value="awaiting_customer_confirmation">Awaiting Confirmation</option>
             <option value="escalated">Escalated</option>
+            <option value="assigned">Assigned</option>
+            <option value="in_progress_human">In Progress (Human)</option>
             <option value="resolved">Resolved</option>
             <option value="closed">Closed</option>
+          </select>
+
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+          >
+            <option value="all">All Categories</option>
+            <option value="Payment">Payment</option>
+            <option value="Order">Order</option>
+            <option value="Account">Account</option>
+            <option value="Technical">Technical</option>
+            <option value="Other">Other</option>
           </select>
         </div>
       </div>
 
       {/* Tickets Table / List */}
-      <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         {loading ? (
           <div className="text-center py-12 text-slate-500 text-sm animate-pulse">
             Loading tickets...

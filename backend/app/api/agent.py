@@ -1,9 +1,9 @@
-from typing import List
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.db.models import User, Ticket
-from app.schemas import AgentLogOut, ChatResponse
+from app.schemas import AgentLogOut, ChatResponse, TicketEscalateRequest, TicketAssignRequest
 from app.api.deps import get_current_user, get_current_staff
 from app.services.ticket_service import TicketService
 from app.agents.graph import run_support_workflow
@@ -71,7 +71,7 @@ def get_ticket_agent_logs(
 @router.post("/tickets/{id}/escalate")
 def escalate_ticket(
     id: str,
-    payload: dict,
+    payload: Optional[TicketEscalateRequest] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -83,9 +83,40 @@ def escalate_ticket(
     if current_user.role == "customer" and ticket.customer_id != current_user.id:
         raise HTTPException(status_code=403, detail="Access denied")
 
-    reason = payload.get("reason", "Customer requested human specialist.")
+    reason = (payload.reason.strip() if payload and payload.reason else "Customer requested human specialist.")
     ticket.status = "escalated"
+    ticket.resolved_by = None
     db.commit()
+
+    # Auto-assign to least-loaded support agent if no active assignment exists
+    has_active = any(a.status == "active" for a in ticket.assignments)
+    assigned_name = None
+    if not has_active:
+        assignee = TicketService.select_least_loaded_staff(db, preferred_role="agent")
+        if assignee:
+            TicketService.assign_ticket(
+                db=db,
+                ticket_id=ticket.id,
+                assigned_to=assignee.id,
+                assigned_by="ai" if current_user.role == "customer" else current_user.id,
+                reason=reason,
+            )
+            # Keep status as escalated when manually escalated until human replies
+            ticket.status = "escalated"
+            db.commit()
+            assigned_name = assignee.name
+
+    TicketService.log_agent_action(
+        db=db,
+        ticket_id=ticket.id,
+        agent_name="escalation",
+        input_summary=f"Manual escalation requested by {current_user.role}",
+        output_summary=f"Escalated to {assigned_name or 'support queue'}. Reason: {reason}",
+        decision=f"Manual escalation: {reason}",
+        tool_called="assign_ticket",
+        latency_ms=1.0,
+        tokens_used=0,
+    )
 
     TicketService.add_message(
         db=db,
@@ -94,12 +125,17 @@ def escalate_ticket(
         content=f"This ticket has been escalated for human handling. Reason: {reason}. A support agent will connect with you soon."
     )
 
-    return {"message": "Ticket escalated successfully", "ticket_id": ticket.id, "status": ticket.status}
+    return {
+        "message": "Ticket escalated successfully",
+        "ticket_id": ticket.id,
+        "status": ticket.status,
+        "assigned_to": assigned_name,
+    }
 
 @router.post("/tickets/{id}/assign")
 def assign_ticket(
     id: str,
-    payload: dict,
+    payload: TicketAssignRequest,
     current_user: User = Depends(get_current_staff),
     db: Session = Depends(get_db)
 ):
@@ -108,16 +144,19 @@ def assign_ticket(
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
 
-    assigned_to = payload.get("assigned_to")
-    reason = payload.get("reason", "Manual assignment by supervisor.")
-    if not assigned_to:
-        raise HTTPException(status_code=400, detail="assigned_to user ID required")
+    assignee = db.query(User).filter(User.id == payload.assigned_to, User.role.in_(["agent", "admin"])).first()
+    if not assignee:
+        raise HTTPException(status_code=404, detail="Target staff user not found")
 
     assignment = TicketService.assign_ticket(
         db=db,
         ticket_id=ticket.id,
-        assigned_to=assigned_to,
+        assigned_to=assignee.id,
         assigned_by=current_user.id,
-        reason=reason
+        reason=payload.reason or "Manual assignment by supervisor."
     )
-    return {"message": "Ticket assigned successfully", "assignment_id": assignment.id}
+    return {
+        "message": "Ticket assigned successfully",
+        "assignment_id": assignment.id,
+        "assignee_name": assignee.name,
+    }

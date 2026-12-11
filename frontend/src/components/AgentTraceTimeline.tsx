@@ -78,10 +78,10 @@ export default function AgentTraceTimeline({ logs }: AgentTraceTimelineProps) {
               <div className="w-2 h-2 rounded-full bg-blue-600" />
             </div>
 
-            <div className={`p-3.5 rounded-xl border ${getNodeColor(log.agent_name)} space-y-2 shadow-2xs`}>
+            <div className={`p-3.5 rounded-xl border ${getNodeColor(log.agent_name)} space-y-2 shadow-sm`}>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
-                  <div className="p-1 rounded bg-white shadow-2xs">
+                  <div className="p-1 rounded bg-white shadow-sm">
                     {getNodeIcon(log.agent_name)}
                   </div>
                   <span className="font-bold text-xs uppercase text-slate-900 tracking-wide">

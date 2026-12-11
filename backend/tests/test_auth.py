@@ -1,3 +1,4 @@
+import uuid
 import pytest
 from fastapi.testclient import TestClient
 from app.main import app
@@ -35,13 +36,23 @@ def test_login_seeded_users(client):
     assert res_admin.json()["user"]["role"] == "admin"
 
 def test_customer_registration(client):
+    unique_email = f"david.test.{uuid.uuid4().hex[:8]}@example.com"
     res = client.post("/api/auth/register", json={
         "name": "David Tester",
-        "email": "david.test@example.com",
+        "email": unique_email,
         "password": "securepassword123",
         "role": "customer"
     })
     assert res.status_code == 200
     data = res.json()
-    assert data["user"]["email"] == "david.test@example.com"
+    assert data["user"]["email"] == unique_email
     assert "access_token" in data
+
+    # Duplicate email must return 400
+    dup = client.post("/api/auth/register", json={
+        "name": "David Tester",
+        "email": unique_email,
+        "password": "securepassword123",
+        "role": "customer"
+    })
+    assert dup.status_code == 400

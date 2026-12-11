@@ -5,7 +5,7 @@ from app.db.session import get_db
 from app.db.models import User, Ticket
 from app.schemas import (
     TicketCreate, TicketUpdate, TicketOut, TicketDetailOut,
-    MessageOut, AgentLogOut, ApprovalOut
+    MessageOut, AgentLogOut, ApprovalOut, AssignmentOut, TicketReplyCreate
 )
 from app.api.deps import get_current_user, get_current_staff
 from app.services.ticket_service import TicketService
@@ -13,6 +13,8 @@ from app.services.ticket_service import TicketService
 router = APIRouter(prefix="/tickets", tags=["Tickets"])
 
 def format_ticket_out(t: Ticket) -> TicketOut:
+    active_assignment = next((a for a in (t.assignments or []) if a.status == "active"), None)
+    assigned_name = active_assignment.assignee.name if (active_assignment and active_assignment.assignee) else None
     return TicketOut(
         id=t.id,
         customer_id=t.customer_id,
@@ -29,7 +31,8 @@ def format_ticket_out(t: Ticket) -> TicketOut:
         created_at=t.created_at,
         updated_at=t.updated_at,
         resolved_at=t.resolved_at,
-        message_count=len(t.messages)
+        message_count=len(t.messages),
+        assigned_to_name=assigned_name,
     )
 
 @router.post("", response_model=TicketOut)
@@ -123,12 +126,27 @@ def get_ticket_detail(
         for a in ticket.approvals
     ]
 
+    assignments = [
+        AssignmentOut(
+            id=asgn.id,
+            ticket_id=asgn.ticket_id,
+            assigned_to=asgn.assigned_to,
+            assignee_name=asgn.assignee.name if asgn.assignee else None,
+            assigned_by=asgn.assigned_by,
+            reason=asgn.reason,
+            status=asgn.status,
+            assigned_at=asgn.assigned_at,
+        )
+        for asgn in ticket.assignments
+    ]
+
     out = format_ticket_out(ticket)
     return TicketDetailOut(
         **out.model_dump(),
         messages=messages,
         agent_logs=logs,
-        approvals=approvals
+        approvals=approvals,
+        assignments=assignments,
     )
 
 @router.patch("/{id}", response_model=TicketOut)
@@ -149,6 +167,10 @@ def update_ticket(
         # Customers are allowed to confirm resolution or close
         if update_data.status not in ["resolved", "closed", None]:
             raise HTTPException(status_code=403, detail="Customers can only close or confirm resolution of their ticket")
+    else:
+        # If staff marks ticket resolved/closed without specifying resolved_by, attribute human if not AI-resolved
+        if update_data.status in ["resolved", "closed"] and not update_data.resolved_by and not ticket.resolved_by:
+            update_data.resolved_by = "human"
 
     updated = TicketService.update_ticket(db, id, update_data)
     return format_ticket_out(updated)
@@ -156,7 +178,7 @@ def update_ticket(
 @router.post("/{id}/reply", response_model=MessageOut)
 def reply_to_ticket(
     id: str,
-    reply_data: dict,
+    reply_data: TicketReplyCreate,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -165,7 +187,7 @@ def reply_to_ticket(
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
 
-    content = reply_data.get("content", "").strip()
+    content = reply_data.content.strip()
     if not content:
         raise HTTPException(status_code=400, detail="Reply content cannot be empty")
 
@@ -182,8 +204,8 @@ def reply_to_ticket(
     )
 
     # If human agent replied, mark status in_progress_human
-    if sender_type == "human" and ticket.status in ["escalated", "assigned", "in_progress_ai"]:
-        TicketService.update_ticket(db, ticket.id, TicketUpdate(status="in_progress_human"))
+    if sender_type == "human" and ticket.status in ["new", "classified", "escalated", "assigned", "in_progress_ai", "awaiting_customer_confirmation"]:
+        TicketService.update_ticket(db, ticket.id, TicketUpdate(status="in_progress_human", resolved_by=None))
 
     return MessageOut(
         id=msg.id,

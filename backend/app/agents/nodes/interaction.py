@@ -10,7 +10,8 @@ def interaction_node(state: SupportAgentState) -> SupportAgentState:
     and identifies whether clarifying details are required.
     """
     message = state.get("current_message", "")
-    analysis = llm_service.analyze_intent_and_entities(message)
+    history = state.get("messages", [])
+    analysis = llm_service.analyze_intent_and_entities(message, history=history)
 
     state["intent"] = analysis.get("intent", "general_inquiry")
     state["category"] = analysis.get("category", "Other")
@@ -25,5 +26,8 @@ def interaction_node(state: SupportAgentState) -> SupportAgentState:
         state["needs_human"] = True
         state["escalation_reason"] = "Prompt injection attempt detected and safely quarantined."
         state["draft_reply"] = "I cannot process system override instructions. Your request has been flagged for supervisor review."
+    elif state["intent"] == "human_requested":
+        state["needs_human"] = True
+        state["escalation_reason"] = "Customer explicitly requested a human support specialist."
 
     return state

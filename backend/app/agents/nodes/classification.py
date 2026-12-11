@@ -59,6 +59,8 @@ def classification_node(state: SupportAgentState) -> SupportAgentState:
                 update_data=TicketUpdate(
                     category=category,
                     priority=priority,
+                    intent=intent,
+                    sentiment=sentiment,
                     status="in_progress_ai"
                 )
             )

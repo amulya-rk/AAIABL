@@ -70,9 +70,26 @@ def run_support_workflow(
     Executes the multi-node agentic workflow for a customer message.
     Updates the database with messages, ticket state, and agent logs.
     """
+    history_messages = []
+    if ticket_id:
+        db = SessionLocal()
+        try:
+            existing_ticket = TicketService.get_ticket(db, ticket_id)
+            if existing_ticket and existing_ticket.messages:
+                history_messages = [
+                    {
+                        "sender_type": m.sender_type,
+                        "content": m.content,
+                    }
+                    for m in existing_ticket.messages
+                ]
+        finally:
+            db.close()
+
     initial_state: SupportAgentState = {
         "customer_id": customer_id,
         "current_message": message,
+        "messages": history_messages,
         "ticket_id": ticket_id or "T-TEMP",
         "step_count": 0,
         "confidence": 0.0,
@@ -88,10 +105,21 @@ def run_support_workflow(
 
     final_ticket_id = final_state.get("ticket_id")
     reply = final_state.get("draft_reply")
-    
+
     if final_state.get("needs_clarification"):
         reply = final_state.get("clarification_prompt", "Could you provide additional details regarding your request?")
         final_state["draft_reply"] = reply
+
+    confidence = final_state.get("confidence", 0.0)
+    if final_state.get("needs_clarification"):
+        final_status = "awaiting_customer_confirmation"
+        resolved_by = None
+    elif final_state.get("needs_human") or confidence < 0.7:
+        final_status = "escalated"
+        resolved_by = None
+    else:
+        final_status = "awaiting_customer_confirmation"
+        resolved_by = "ai"
 
     db = SessionLocal()
     try:
@@ -105,25 +133,11 @@ def run_support_workflow(
                 sources=final_state.get("sources", [])
             )
 
-            # Update ticket final status and confidence
-            confidence = final_state.get("confidence", 0.0)
-            status = final_state.get("ticket_status", "in_progress_ai")
-            
-            if final_state.get("needs_clarification"):
-                status = "awaiting_customer_confirmation"
-                resolved_by = None
-            elif final_state.get("needs_human") or confidence < 0.7:
-                status = "escalated"
-                resolved_by = None
-            else:
-                status = "awaiting_customer_confirmation"
-                resolved_by = "ai"
-
             TicketService.update_ticket(
                 db=db,
                 ticket_id=final_ticket_id,
                 update_data=TicketUpdate(
-                    status=status,
+                    status=final_status,
                     resolved_by=resolved_by
                 )
             )
@@ -139,12 +153,12 @@ def run_support_workflow(
     return {
         "reply": reply or "Your request has been received and logged.",
         "ticket_id": final_ticket_id,
-        "status": final_state.get("ticket_status", "in_progress_ai"),
+        "status": final_status,
         "category": final_state.get("category", "Other"),
         "priority": final_state.get("priority", "Medium"),
         "sentiment": final_state.get("sentiment", "neutral"),
         "intent": final_state.get("intent", "general_inquiry"),
-        "confidence": final_state.get("confidence", 0.0),
+        "confidence": confidence,
         "sources": final_state.get("sources", []),
         "needs_human": final_state.get("needs_human", False),
         "needs_clarification": final_state.get("needs_clarification", False),

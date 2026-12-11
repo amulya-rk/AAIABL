@@ -22,6 +22,14 @@ class UserOut(BaseModel):
     role: str
     created_at: datetime.datetime
 
+class UserBriefOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    email: str
+    role: str
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
@@ -70,7 +78,31 @@ class TicketUpdate(BaseModel):
     category: Optional[str] = None
     priority: Optional[str] = None
     status: Optional[str] = None
+    intent: Optional[str] = None
+    sentiment: Optional[str] = None
     resolved_by: Optional[str] = None
+
+class TicketReplyCreate(BaseModel):
+    content: str = Field(..., min_length=1)
+
+class TicketEscalateRequest(BaseModel):
+    reason: str = Field(default="Customer requested human specialist.", min_length=1)
+
+class TicketAssignRequest(BaseModel):
+    assigned_to: str = Field(..., min_length=1)
+    reason: Optional[str] = "Manual assignment by supervisor."
+
+class AssignmentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    ticket_id: str
+    assigned_to: str
+    assignee_name: Optional[str] = None
+    assigned_by: str
+    reason: Optional[str] = None
+    status: str
+    assigned_at: datetime.datetime
 
 class AgentLogOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -124,11 +156,13 @@ class TicketOut(BaseModel):
     updated_at: datetime.datetime
     resolved_at: Optional[datetime.datetime] = None
     message_count: int = 0
+    assigned_to_name: Optional[str] = None
 
 class TicketDetailOut(TicketOut):
     messages: List[MessageOut] = []
     agent_logs: List[AgentLogOut] = []
     approvals: List[ApprovalOut] = []
+    assignments: List[AssignmentOut] = []
 
 # ==================== KB Schemas ====================
 class KnowledgeDocCreate(BaseModel):

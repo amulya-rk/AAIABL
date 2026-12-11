@@ -3,7 +3,7 @@ import functools
 from typing import Callable, Any
 from app.db.session import SessionLocal
 from app.services.ticket_service import TicketService
-from app.core.logging import logger
+from app.core.logging import logger, mask_pii
 
 def log_agent_node(agent_name: str):
     """Decorator to measure node latency and record trace in agent_logs table."""
@@ -12,7 +12,9 @@ def log_agent_node(agent_name: str):
         def wrapper(state: dict, *args, **kwargs) -> dict:
             start_time = time.perf_counter()
             ticket_id = state.get("ticket_id", "T-TEMP")
-            input_summary = f"Input query: '{state.get('current_message', '')[:100]}', intent: '{state.get('intent', '')}'"
+            input_summary = mask_pii(
+                f"Input query: '{state.get('current_message', '')[:100]}', intent: '{state.get('intent', '')}'"
+            )
             error_str = None
             decision = None
             tool_called = None

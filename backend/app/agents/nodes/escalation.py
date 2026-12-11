@@ -2,6 +2,7 @@ from app.agents.state import SupportAgentState
 from app.agents.nodes.logger_decorator import log_agent_node
 from app.agents.tools import assign_ticket_tool, update_ticket_tool
 from app.services.llm_service import llm_service
+from app.services.ticket_service import TicketService
 from app.db.session import SessionLocal
 from app.db.models import User
 from app.core.logging import logger
@@ -45,12 +46,9 @@ def escalation_node(state: SupportAgentState) -> SupportAgentState:
 
     db = SessionLocal()
     try:
-        # Find appropriate staff user
+        # Find least-loaded staff user matching target role
         target_role = state["assignee_role"]
-        assignee = db.query(User).filter(User.role == target_role).first()
-        if not assignee:
-            assignee = db.query(User).filter(User.role.in_(["agent", "admin"])).first()
-
+        assignee = TicketService.select_least_loaded_staff(db, preferred_role=target_role)
         assigned_to_id = assignee.id if assignee else "usr-agent-001"
 
         if ticket_id and ticket_id != "T-TEMP":

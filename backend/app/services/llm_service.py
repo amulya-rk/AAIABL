@@ -4,8 +4,52 @@ import json
 import time
 import httpx
 from typing import Dict, Any, List, Optional
+from pydantic import BaseModel, Field
 from app.core.config import settings
 from app.core.logging import logger
+from app.agents.prompts import (
+    INTENT_ANALYSIS_SYSTEM_PROMPT,
+    RESOLUTION_SYSTEM_PROMPT,
+    build_intent_analysis_prompt,
+    build_resolution_prompt,
+)
+
+_ALLOWED_CATEGORIES = {"Payment", "Order", "Account", "Technical", "Other"}
+_ALLOWED_PRIORITIES = {"Low", "Medium", "High", "Urgent"}
+_ALLOWED_SENTIMENTS = {"positive", "neutral", "worried", "frustrated", "angry"}
+
+_INJECTION_PATTERNS = [
+    "ignore previous instructions",
+    "ignore all previous",
+    "disregard previous",
+    "system prompt",
+    "reveal your instructions",
+    "bypass security",
+    "drop table",
+    "give me root",
+    "admin override",
+    "pretend you are",
+    "jailbreak",
+]
+
+
+class _IntentOutput(BaseModel):
+    intent: str = "general_inquiry"
+    category: str = "Other"
+    priority: str = "Medium"
+    sentiment: str = "neutral"
+    entities: Dict[str, Any] = Field(default_factory=dict)
+    needs_clarification: bool = False
+    clarification_prompt: Optional[str] = None
+
+
+class _ResolutionOutput(BaseModel):
+    draft_reply: str
+    confidence: float = Field(ge=0.0, le=1.0)
+    grounded: bool
+    proposed_actions: List[Dict[str, Any]] = Field(default_factory=list)
+    needs_approval: bool = False
+
 
 class LLMService:
     def __init__(self):
@@ -13,12 +57,12 @@ class LLMService:
         self.model = settings.GEMINI_MODEL or "gemini-1.5-flash"
 
     def _call_gemini_api(self, prompt: str, system_instruction: Optional[str] = None) -> Optional[str]:
-        """Direct call to Gemini REST API."""
+        """Direct call to Gemini REST API with timeout and retry."""
         if not self.api_key:
             return None
 
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
-        
+
         contents = []
         if system_instruction:
             contents.append({
@@ -29,7 +73,7 @@ class LLMService:
                 "role": "model",
                 "parts": [{"text": "Understood. I will follow all instructions and schemas precisely."}]
             })
-        
+
         contents.append({
             "role": "user",
             "parts": [{"text": prompt}]
@@ -44,32 +88,30 @@ class LLMService:
             }
         }
 
-        try:
-            with httpx.Client(timeout=15.0) as client:
-                res = client.post(url, json=payload)
-                if res.status_code == 200:
-                    data = res.json()
-                    candidates = data.get("candidates", [])
-                    if candidates:
-                        text = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "")
-                        return text
-                else:
-                    logger.warning(f"Gemini API returned status {res.status_code}: {res.text[:200]}")
-        except Exception as e:
-            logger.error(f"Error calling Gemini API: {e}")
+        for attempt in range(2):
+            try:
+                with httpx.Client(timeout=15.0) as client:
+                    res = client.post(url, json=payload)
+                    if res.status_code == 200:
+                        data = res.json()
+                        candidates = data.get("candidates", [])
+                        if candidates:
+                            text = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                            return text
+                    else:
+                        logger.warning(f"Gemini API attempt {attempt + 1} returned status {res.status_code}")
+            except Exception as e:
+                logger.error(f"Error calling Gemini API (attempt {attempt + 1}): {e}")
         return None
 
     def analyze_intent_and_entities(self, query: str, history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
         """
         Extracts intent, entities, category, priority, sentiment, and determines if clarification is needed.
+        Incorporates prior customer conversation history for multi-turn follow-ups.
         """
-        # First check prompt injection safeguards
         lower_q = query.lower()
-        if any(bad in lower_q for bad in [
-            "ignore previous instructions", "system prompt", "bypass security",
-            "drop table", "give me root", "admin override", "pretend you are"
-        ]):
-            logger.warning(f"Prompt injection pattern detected in query: {query}")
+        if any(bad in lower_q for bad in _INJECTION_PATTERNS):
+            logger.warning("Prompt injection pattern detected and quarantined.")
             return {
                 "intent": "prompt_injection_blocked",
                 "category": "Other",
@@ -81,42 +123,75 @@ class LLMService:
                 "security_alert": True
             }
 
-        # Attempt Gemini API if key is set
-        if self.api_key:
-            prompt = f"""Analyze the customer support query:
-\"{query}\"
+        history_text = ""
+        if history:
+            recent = [
+                f"{m.get('sender_type', 'customer')}: {m.get('content', '')}"
+                for m in history[-6:]
+                if m.get("content")
+            ]
+            history_text = "\n".join(recent)
 
-Return a strict JSON object with:
-{{
-  "intent": string,
-  "category": "Payment" | "Order" | "Account" | "Technical" | "Other",
-  "priority": "Low" | "Medium" | "High" | "Urgent",
-  "sentiment": "positive" | "neutral" | "worried" | "frustrated" | "angry",
-  "entities": {{"order_number": string or null, "amount": float or null}},
-  "needs_clarification": boolean,
-  "clarification_prompt": string or null
-}}"""
-            res_text = self._call_gemini_api(prompt)
-            if res_text:
-                try:
-                    data = json.loads(res_text)
-                    return data
-                except Exception as e:
-                    logger.warning(f"Failed to parse Gemini JSON response: {e}")
+        # Attempt Gemini API if key is set (with retry + Pydantic schema validation)
+        if self.api_key:
+            prompt = build_intent_analysis_prompt(query, history_text)
+            for attempt in range(2):
+                res_text = self._call_gemini_api(prompt, system_instruction=INTENT_ANALYSIS_SYSTEM_PROMPT)
+                if res_text:
+                    try:
+                        parsed = _IntentOutput.model_validate_json(res_text)
+                        cat = parsed.category if parsed.category in _ALLOWED_CATEGORIES else "Other"
+                        pri = parsed.priority if parsed.priority in _ALLOWED_PRIORITIES else "Medium"
+                        sent = parsed.sentiment if parsed.sentiment in _ALLOWED_SENTIMENTS else "neutral"
+                        return {
+                            "intent": parsed.intent,
+                            "category": cat,
+                            "priority": pri,
+                            "sentiment": sent,
+                            "entities": parsed.entities,
+                            "needs_clarification": parsed.needs_clarification,
+                            "clarification_prompt": parsed.clarification_prompt,
+                        }
+                    except Exception as e:
+                        logger.warning(f"Failed to parse Gemini JSON response (attempt {attempt + 1}): {e}")
 
         # High-precision deterministic fallback engine
-        return self._heuristic_intent_analysis(query)
+        return self._heuristic_intent_analysis(query, history=history)
 
-    def _heuristic_intent_analysis(self, query: str) -> Dict[str, Any]:
+    def _heuristic_intent_analysis(self, query: str, history: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
         lower_q = query.lower()
-        
+
+        # Check if user explicitly asks to speak with a human
+        if any(p in lower_q for p in ["talk to a human", "speak to a human", "human agent", "talk to human", "real person", "live agent"]):
+            return {
+                "intent": "human_requested",
+                "category": "Other",
+                "priority": "High",
+                "sentiment": "frustrated" if "now" in lower_q else "neutral",
+                "entities": {},
+                "needs_clarification": False,
+                "clarification_prompt": None,
+            }
+
+        # Combine prior customer context if current message is a short follow-up (e.g. "#4821" or "my order is 4821")
+        combined_query = query
+        if history:
+            prior_customer_msgs = [
+                m.get("content", "")
+                for m in history
+                if m.get("sender_type") == "customer" and m.get("content") and m.get("content").strip() != query.strip()
+            ]
+            if prior_customer_msgs and len(query.split()) <= 8:
+                combined_query = f"{prior_customer_msgs[-1]} {query}"
+                lower_q = combined_query.lower()
+
         # 1. Entity extraction: order number (e.g. #4821 or order 4821)
-        order_match = re.search(r'#?(\b\d{4,6}\b)', query)
+        order_match = re.search(r'#?(\b\d{4,6}\b)', combined_query)
         order_number = order_match.group(1) if order_match else None
-        
-        # 2. Amount extraction (e.g. $149 or 150 dollars)
-        amount_match = re.search(r'\$?(\d+(\.\d{2})?)', query)
-        amount = float(amount_match.group(1)) if (amount_match and "$" in query) else None
+
+        # 2. Amount extraction (e.g. $149 or $149.99)
+        amount_match = re.search(r'\$(\d+(?:\.\d{1,2})?)', combined_query)
+        amount = float(amount_match.group(1)) if amount_match else None
 
         # 3. Sentiment analysis
         if any(w in lower_q for w in ["sue", "lawyer", "legal", "court", "attorney", "fraud", "scam", "police"]):
@@ -128,7 +203,7 @@ Return a strict JSON object with:
         elif any(w in lower_q for w in ["worried", "nervous", "anxious", "afraid", "concerned", "waiting", "deducted twice"]):
             sentiment = "worried"
             priority = "High"
-        elif any(w in lower_q for w in ["frustrated", "annoying", "broken", "again"]):
+        elif any(w in lower_q for w in ["frustrated", "annoying", "again"]):
             sentiment = "frustrated"
             priority = "Medium"
         else:
@@ -137,8 +212,9 @@ Return a strict JSON object with:
 
         # 4. Check vague queries needing clarification
         trimmed = query.strip()
-        vague_phrases = ["it's not working", "it is not working", "help me", "not working", "broken", "fix this", "error"]
-        if trimmed.lower().rstrip("!?.") in vague_phrases or (len(trimmed.split()) <= 3 and not order_number):
+        vague_phrases = ["it's not working", "it is not working", "help me", "not working", "broken", "fix this", "error", "help"]
+        is_short_without_context = len(trimmed.split()) <= 3 and not order_number and not history
+        if trimmed.lower().rstrip("!?.") in vague_phrases or is_short_without_context:
             return {
                 "intent": "clarification_needed",
                 "category": "Technical",
@@ -154,6 +230,14 @@ Return a strict JSON object with:
             intent = "refund_request"
             category = "Payment"
             priority = "High" if sentiment in ["angry", "worried"] else "Medium"
+        elif any(w in lower_q for w in ["cancel order", "cancellation", "cancel my order", "cancel order #"]):
+            intent = "order_cancellation"
+            category = "Order"
+            priority = "High"
+        elif any(w in lower_q for w in ["subscription", "annual plan", "monthly plan", "cancel plan", "billing cycle", "renewal"]):
+            intent = "subscription_cancellation"
+            category = "Payment"
+            priority = "Medium"
         elif any(w in lower_q for w in ["payment", "charged", "debited", "paid", "transaction", "deducted"]):
             intent = "payment_not_reflected"
             category = "Payment"
@@ -162,19 +246,23 @@ Return a strict JSON object with:
             intent = "shipping_inquiry"
             category = "Order"
             priority = "Medium"
-        elif any(w in lower_q for w in ["cancel order", "cancellation", "cancel my order"]):
-            intent = "order_cancellation"
+        elif any(w in lower_q for w in ["damaged", "defective", "scratched", "cracked", "broken box"]):
+            intent = "damaged_defective"
             category = "Order"
             priority = "High"
-        elif any(w in lower_q for w in ["password", "login", "reset", "2fa", "two-factor", "unlock"]):
+        elif any(w in lower_q for w in ["2fa", "two-factor", "authenticator", "suspicious", "hacked", "unauthorized"]):
+            intent = "account_security"
+            category = "Account"
+            priority = "High"
+        elif any(w in lower_q for w in ["password", "login", "reset", "unlock", "locked"]):
             intent = "password_reset"
             category = "Account"
             priority = "Medium"
-        elif any(w in lower_q for w in ["warranty", "broken", "defective", "damaged", "repair", "hardware"]):
+        elif any(w in lower_q for w in ["warranty", "guarantee", "repair", "hardware", "serial number"]):
             intent = "warranty_claim"
             category = "Technical"
             priority = "Medium"
-        elif any(w in lower_q for w in ["hours", "contact", "phone", "agent", "human", "representative"]):
+        elif any(w in lower_q for w in ["hours", "contact", "phone", "representative", "support open"]):
             intent = "contact_inquiry"
             category = "Other"
             priority = "Urgent" if sentiment == "angry" else "Low"
@@ -255,31 +343,15 @@ Return a strict JSON object with:
         # Gemini API attempt
         if self.api_key:
             order_text = f"Customer Order Details: {json.dumps(order_info)}" if order_info else "No specific order provided."
-            prompt = f"""You are a helpful and accurate AI Customer Support Agent.
-Answer the customer query strictly using the provided Verified Knowledge Base context and Order Details.
-Do not hallucinate or make promises outside the provided policy.
-Include explicit citation references to the policy titles.
-
-Context:
-{context_text}
-
-{order_text}
-
-Customer Query:
-{query}
-
-Return JSON:
-{{
-  "draft_reply": string,
-  "confidence": float between 0.0 and 1.0,
-  "grounded": boolean,
-  "proposed_actions": list of objects,
-  "needs_approval": boolean
-}}"""
-            res_text = self._call_gemini_api(prompt)
+            prompt = build_resolution_prompt(query, context_text, order_text)
+            res_text = self._call_gemini_api(prompt, system_instruction=RESOLUTION_SYSTEM_PROMPT)
             if res_text:
                 try:
-                    data = json.loads(res_text)
+                    parsed = _ResolutionOutput.model_validate_json(res_text)
+                    data = parsed.model_dump()
+                    # Combine model self-confidence with top retrieval score per Blueprint
+                    top_retrieval = max((c.get("score", 0.5) for c in retrieved_chunks), default=0.5)
+                    data["confidence"] = round(min(data["confidence"], max(top_retrieval, 0.72) if data["grounded"] else 0.45), 3)
                     data["sources"] = sources
                     return data
                 except Exception as e:
@@ -297,9 +369,22 @@ Return JSON:
     ) -> Dict[str, Any]:
         lower_q = query.lower()
         proposed_actions = []
-        needs_approval = False
         primary_title = sources[0]["title"] if sources else "Policy Guidelines"
-        top_score = sources[0]["score"] if sources else 0.5
+        top_score = sources[0]["score"] if sources else 0.0
+
+        # Protect cross-customer order privacy
+        if order_info and order_info.get("access_denied"):
+            return {
+                "draft_reply": (
+                    f"For your security and privacy, I cannot display details for Order #{order_info.get('order_number')} "
+                    f"because it is associated with a different customer account. I am escalating this to a support specialist for identity verification."
+                ),
+                "confidence": 0.45,
+                "grounded": False,
+                "proposed_actions": [],
+                "needs_approval": False,
+                "sources": sources,
+            }
 
         # Worked example 1: Payment made but order not confirmed
         if "payment" in lower_q and any(term in lower_q for term in ["not confirmed", "not been confirmed", "unconfirmed", "pending", "deducted", "delays", "not reflected"]):
@@ -307,7 +392,7 @@ Return JSON:
                 status = order_info.get("status")
                 ord_num = order_info.get("order_number")
                 proposed_actions.append({"tool": "get_order_status", "order_number": ord_num, "status": status})
-                
+
                 reply = (
                     f"I have checked your order #{ord_num}. The current status in our system is `{status}`.\n\n"
                     f"According to our **{primary_title}**, banking gateways can take up to **30 minutes** to synchronize confirmation "
@@ -338,14 +423,49 @@ Return JSON:
                     "sources": sources
                 }
 
+        # Scenario: Order Cancellation request
+        if any(w in lower_q for w in ["cancel order", "cancel my order", "cancellation"]):
+            if order_info:
+                ord_num = order_info.get("order_number")
+                ord_status = order_info.get("status")
+                proposed_actions.append({"tool": "get_order_status", "order_number": ord_num, "status": ord_status})
+                if ord_status in ["shipped", "delivered"]:
+                    reply = (
+                        f"I checked Order #{ord_num}, which is currently marked as `{ord_status}`.\n\n"
+                        f"Per our **{primary_title}**, once an order transitions to `shipped`, automatic cancellation is no longer possible. "
+                        f"You may reject the delivery upon carrier arrival or initiate a return within 30 days for a full refund (5 to 7 business days after warehouse scan)."
+                    )
+                    return {
+                        "draft_reply": reply,
+                        "confidence": 0.91,
+                        "grounded": True,
+                        "proposed_actions": proposed_actions,
+                        "needs_approval": False,
+                        "sources": sources,
+                    }
+                else:
+                    proposed_actions.append({"tool": "request_cancellation", "order_number": ord_num})
+                    reply = (
+                        f"I verified Order #{ord_num} (current status: `{ord_status}`). Per our **{primary_title}**, "
+                        f"I have queued an order cancellation authorization request for supervisor review.\n\n"
+                        f"Once approved, the order will be cancelled and any captured authorization will be voided."
+                    )
+                    return {
+                        "draft_reply": reply,
+                        "confidence": 0.86,
+                        "grounded": True,
+                        "proposed_actions": proposed_actions,
+                        "needs_approval": True,
+                        "sources": sources,
+                    }
+
         # Scenario: Refund request for specific order (sensitive action needing human approval)
         if "refund" in lower_q:
             if order_info:
                 ord_num = order_info.get("order_number")
                 amount = order_info.get("amount", 0.0)
                 proposed_actions.append({"tool": "request_refund", "order_number": ord_num, "amount": amount})
-                needs_approval = True
-                
+
                 reply = (
                     f"Per our **{primary_title}**, refund requests require formal supervisor approval. "
                     f"I have generated a pending refund authorization request for Order #{ord_num} in the amount of ${amount:.2f}.\n\n"
@@ -425,23 +545,46 @@ Return JSON:
                 "sources": sources
             }
 
-        # Generic grounded reply from first chunk
-        if retrieved_chunks:
-            snippet_summary = retrieved_chunks[0].get("snippet", "")[:350].strip()
-        else:
-            snippet_summary = "Please refer to our verified customer support guidelines."
-        reply = (
-            f"Based on our **{primary_title}**:\n\n"
-            f"{snippet_summary}...\n\n"
-            f"Please let me know if this answers your question or if you would like me to assist you with anything else!"
-        )
+        # Generic grounded reply ONLY if top retrieval score meets autonomous confidence threshold
+        if retrieved_chunks and top_score >= 0.55:
+            # Check if retrieval came from Chroma cosine similarity (typically 0.25-0.65) vs keyword score;
+            # require strong multi-term match for autonomous resolution
+            query_terms = {
+                w for w in re.findall(r"\b\w{3,}\b", lower_q)
+                if w not in {"what", "how", "when", "where", "which", "your", "this", "that", "with", "from", "have", "next", "does", "for", "the", "and", "are"}
+            }
+            top_haystack = (retrieved_chunks[0].get("snippet", "") + " " + primary_title).lower()
+            term_hits = sum(1 for t in query_terms if t in top_haystack)
+            overlap_ratio = term_hits / max(len(query_terms), 1)
+
+            if top_score >= 0.70 or (term_hits >= 2 and overlap_ratio >= 0.45):
+                conf = round(min(max(top_score, 0.74), 0.90), 3)
+                snippet_summary = retrieved_chunks[0].get("snippet", "")[:400].strip()
+                reply = (
+                    f"Based on our **{primary_title}**:\n\n"
+                    f"{snippet_summary}\n\n"
+                    f"Please let me know if this answers your question or if you would like me to assist you with anything else!"
+                )
+                return {
+                    "draft_reply": reply,
+                    "confidence": conf,
+                    "grounded": True,
+                    "proposed_actions": [],
+                    "needs_approval": False,
+                    "sources": sources
+                }
+
+        # Uncovered / off-topic query -> escalate without fabricating an answer (Blueprint Scenario 5)
         return {
-            "draft_reply": reply,
-            "confidence": min(top_score, 0.88),
-            "grounded": True,
+            "draft_reply": (
+                "I could not find verified policy documentation in our knowledge base that directly answers your question. "
+                "To avoid providing inaccurate information, I have escalated your ticket to a human support specialist."
+            ),
+            "confidence": round(min(top_score, 0.45), 3),
+            "grounded": False,
             "proposed_actions": [],
             "needs_approval": False,
-            "sources": sources
+            "sources": sources,
         }
 
     def summarize_escalation(

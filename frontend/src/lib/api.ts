@@ -45,6 +45,24 @@ export interface Approval {
   resolved_at?: string;
 }
 
+export interface Assignment {
+  id: number;
+  ticket_id: string;
+  assigned_to: string;
+  assignee_name?: string;
+  assigned_by: string;
+  reason?: string;
+  status: string;
+  assigned_at: string;
+}
+
+export interface StaffUser {
+  id: string;
+  name: string;
+  email: string;
+  role: "agent" | "admin";
+}
+
 export interface Ticket {
   id: string;
   customer_id: string;
@@ -58,6 +76,7 @@ export interface Ticket {
   sentiment?: string;
   ai_confidence: number;
   resolved_by?: "ai" | "human" | null;
+  assigned_to_name?: string | null;
   created_at: string;
   updated_at: string;
   resolved_at?: string;
@@ -68,6 +87,7 @@ export interface TicketDetail extends Ticket {
   messages: ChatMessage[];
   agent_logs: AgentLog[];
   approvals: Approval[];
+  assignments?: Assignment[];
 }
 
 export interface MetricsSummary {
@@ -145,6 +165,10 @@ class ApiClient {
     return this.request<any>("/auth/me");
   }
 
+  async listStaff() {
+    return this.request<StaffUser[]>("/auth/staff");
+  }
+
   // Chat
   async sendChatMessage(content: string, ticket_id?: string) {
     return this.request<{
@@ -171,11 +195,12 @@ class ApiClient {
   }
 
   // Tickets
-  async listTickets(filters: { status?: string; priority?: string; category?: string; search?: string } = {}) {
+  async listTickets(filters: { status?: string; priority?: string; category?: string; resolved_by?: string; search?: string } = {}) {
     const params = new URLSearchParams();
     if (filters.status && filters.status !== "all") params.append("status", filters.status);
     if (filters.priority && filters.priority !== "all") params.append("priority", filters.priority);
     if (filters.category && filters.category !== "all") params.append("category", filters.category);
+    if (filters.resolved_by && filters.resolved_by !== "all") params.append("resolved_by", filters.resolved_by);
     if (filters.search) params.append("search", filters.search);
 
     const qs = params.toString() ? `?${params.toString()}` : "";
@@ -208,9 +233,16 @@ class ApiClient {
   }
 
   async escalateTicket(id: string, reason: string) {
-    return this.request<{ message: string; ticket_id: string }>(`/tickets/${id}/escalate`, {
+    return this.request<{ message: string; ticket_id: string; status?: string; assigned_to?: string }>(`/tickets/${id}/escalate`, {
       method: "POST",
       body: JSON.stringify({ reason }),
+    });
+  }
+
+  async assignTicket(id: string, assigned_to: string, reason?: string) {
+    return this.request<{ message: string; assignment_id: number; assignee_name: string }>(`/tickets/${id}/assign`, {
+      method: "POST",
+      body: JSON.stringify({ assigned_to, reason }),
     });
   }
 

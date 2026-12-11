@@ -2,7 +2,7 @@
 
 An enterprise-ready, full-stack Agentic AI system that transforms customer support queries into structured tickets, retrieves policy context using Retrieval-Augmented Generation (RAG), autonomously resolves routine inquiries with source citations, performs read-only business lookups, and escalates complex or sensitive requests to human support staff with complete execution traces.
 
-Built strictly according to the **AI Customer Support and Ticket Resolution Agent Technical Blueprint**.
+Built according to the **AI Customer Support and Ticket Resolution Agent Technical Blueprint**.
 
 ---
 
@@ -53,7 +53,7 @@ The backend coordinates a 5-node **LangGraph** state graph governed by a Supervi
                         \---------------------/
                           /                 \
             Confidence >= 0.70         Confidence < 0.70
-         & Grounded & Safe Action      or Sensitive Action (Refund)
+         & Grounded & Safe Action      or Sensitive Action (Refund/Cancel)
                       /                         \
                      v                           v
          +-----------------------+    +----------------------+
@@ -63,8 +63,8 @@ The backend coordinates a 5-node **LangGraph** state graph governed by a Supervi
 ```
 
 ### Autonomy Boundaries
-- **Autonomous (Safe)**: Understanding queries, classifying intent and priority, retrieving knowledge base policies, read-only business lookups (e.g. `get_order_status`), answering with source citations, and routing to human queues.
-- **Human Approval Required (Sensitive)**: Refunds, order cancellations after fulfillment, account modifications, data deletion, low-confidence answers (< 0.70), and disputed resolutions.
+- **Autonomous (Safe)**: Understanding queries, classifying intent and priority, retrieving knowledge base policies, read-only business lookups (e.g. `get_order_status`), answering with source citations, and routing to human queues by workload.
+- **Human Approval Required (Sensitive)**: Refunds, order cancellations, account modifications, data deletion, low-confidence answers (< 0.70), off-topic queries, and disputed resolutions.
 
 ---
 
@@ -72,40 +72,40 @@ The backend coordinates a 5-node **LangGraph** state graph governed by a Supervi
 
 | Layer | Technology | Details |
 |---|---|---|
-| **Frontend** | Next.js 14 (App Router) + React 18 + Tailwind CSS | Responsive SaaS UI with Lucide React icons, real-time message stream, agent timeline trace, and approval management. |
-| **Backend** | FastAPI (Python 3.10+) | High-performance async REST API, native Pydantic validation, and OpenAPI documentation at `/docs`. |
-| **Agent Framework** | LangGraph + LangChain Core | Explicit typed state graph (`SupportAgentState`) with conditional edges and safety caps. |
-| **Vector DB (RAG)** | ChromaDB | Persistent local vector store with normalized local semantic embeddings and metadata filtering. |
-| **Relational Database** | SQLAlchemy 2 + SQLite / PostgreSQL | Six relational tables (`users`, `tickets`, `conversations`, `ticket_assignments`, `knowledge_documents`, `agent_logs`) + `approvals` + `mock_orders`. |
-| **LLM & Embeddings** | Google Gemini (via AI Studio) | Structured JSON outputs with deterministic fallback engine ensuring offline demo reliability. |
-| **Authentication** | JWT (python-jose) + Bcrypt | Role-Based Access Control (`customer`, `agent`, `admin`) and row-level ticket isolation. |
+| **Frontend** | Next.js 14 (App Router) + React 18 + Tailwind CSS | Responsive SaaS UI with Lucide React icons, multi-turn chat, ticket tracking, agent timeline trace, analytics, KB manager, and approval queue. |
+| **Backend** | FastAPI (Python 3.11+) | Async REST API, Pydantic v2 validation, CORS configuration, and OpenAPI docs at `/docs`. |
+| **Agent Framework** | LangGraph + LangChain Core | Explicit typed state graph (`SupportAgentState`) with conditional edges, versioned prompt templates (`agents/prompts/`), and safety caps. |
+| **Vector DB (RAG)** | ChromaDB | Persistent local vector store with deterministic offline embeddings (`LocalHashEmbeddingFunction`) and category metadata filtering. |
+| **Relational Database** | SQLAlchemy 2 + SQLite / PostgreSQL | Tables: `users`, `tickets`, `conversations`, `ticket_assignments`, `knowledge_documents`, `agent_logs`, `approvals`, `mock_orders`. |
+| **LLM Integration** | Google Gemini (via AI Studio) | Structured JSON outputs with retry, Pydantic validation, untrusted-input delimiters, and deterministic heuristic fallback. |
+| **Authentication** | JWT (python-jose) + Bcrypt | Role-Based Access Control (`customer`, `agent`, `admin`), forced `customer` role on public registration, and row-level ticket/order isolation. |
 
 ---
 
 ## 3. Directory Structure
 
 ```
-├── PROJECT_SPEC.md                      # Single source of truth blueprint specification
+├── PROJECT_SPEC.md                      # Blueprint specification
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                      # FastAPI entry point, CORS, startup lifespan
-│   │   ├── core/                        # Settings (config.py), JWT & Bcrypt (security.py), logging.py
-│   │   ├── db/                          # Database models (models.py), session & seeds (session.py)
+│   │   ├── main.py                      # FastAPI entry point, CORS, lifespan, health checks
+│   │   ├── core/                        # config.py, security.py, logging.py (PII masking)
+│   │   ├── db/                          # models.py, session.py (schema init & seed data)
 │   │   ├── api/                         # Routers: auth, chat, tickets, kb, approvals, metrics, agent
-│   │   ├── schemas/                     # Pydantic v2 validation models
+│   │   ├── schemas/                     # Pydantic v2 request/response models
 │   │   ├── services/                    # llm_service, rag_service, order_service, ticket_service
-│   │   └── agents/                      # graph.py, state.py, tools/, nodes/
-│   ├── tests/                           # Pytest test suite (11 test cases)
+│   │   └── agents/                      # graph.py, state.py, prompts/, tools/, nodes/
+│   ├── tests/                           # Pytest suite (20 test cases)
 │   ├── scripts/
 │   │   └── evaluate_scenarios.py        # Benchmark evaluation script (8 scenarios)
 │   ├── requirements.txt                 # Backend Python dependencies
-│   ├── .env.example                     # Environment configuration template
-│   └── .env                             # Active environment configuration
+│   └── .env.example                     # Environment configuration template
 ├── frontend/
 │   ├── src/
-│   │   ├── app/                         # Next.js App Router pages (/, /chat, /tickets, /admin, etc.)
-│   │   ├── components/                  # Navbar, AgentTraceTimeline, etc.
+│   │   ├── app/                         # Next.js App Router pages (/, /login, /chat, /tickets, /admin/*)
+│   │   ├── components/                  # Navbar, AgentTraceTimeline
 │   │   └── lib/                         # api.ts (typed client), auth.ts (session manager)
+│   ├── next.config.mjs                  # Next.js configuration
 │   ├── package.json                     # Frontend npm dependencies
 │   ├── tailwind.config.ts               # Tailwind CSS theme configuration
 │   └── tsconfig.json                    # TypeScript compiler configuration
@@ -119,38 +119,36 @@ The backend coordinates a 5-node **LangGraph** state graph governed by a Supervi
 ## 4. Getting Started
 
 ### Prerequisites
-- Python 3.10+ (tested on Python 3.13)
-- Node.js 18+ (tested on Node v24) and npm
+- Python 3.10+ (tested on Python 3.11.5)
+- Node.js 18+ (tested on Node v24.22.3) and npm
 
 ### Backend Setup
 1. Navigate to the backend directory:
    ```bash
    cd backend
    ```
-2. Activate the virtual environment:
-   - **Windows**:
-     ```powershell
-     .\venv\Scripts\Activate.ps1
-     ```
-   - **Linux / macOS**:
-     ```bash
-     source venv/bin/activate
-     ```
+2. *(Optional)* Create and activate a virtual environment:
+   ```powershell
+   python -m venv venv
+   .\venv\Scripts\Activate.ps1
+   ```
 3. Install dependencies:
    ```bash
    pip install -r requirements.txt
    ```
-4. Verify configuration:
-   The backend comes pre-configured with a `.env` file pointing to SQLite (`sqlite:///./support_agent.db`).
-   *(Optional)* To enable live Google Gemini API calls, set your API key in `backend/.env`:
+4. Configure environment variables (optional; sensible defaults are built in):
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+   To enable live Google Gemini API calls, set `GEMINI_API_KEY` in `backend/.env`:
    ```ini
    GEMINI_API_KEY="your-gemini-api-key-here"
    ```
-   *Note: If left empty, the application automatically uses its built-in deterministic heuristic fallback engine.*
+   *If left blank, the application automatically runs with its built-in deterministic grounded fallback engine.*
 
 5. Start the backend server:
    ```bash
-   python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+   python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
    ```
    FastAPI interactive documentation will be available at: **http://127.0.0.1:8000/docs**
 
@@ -161,11 +159,11 @@ The backend coordinates a 5-node **LangGraph** state graph governed by a Supervi
    ```bash
    cd frontend
    ```
-2. Install npm dependencies (if not already installed):
+2. Install npm dependencies:
    ```bash
    npm install
    ```
-3. Start the Next.js development server:
+3. Start the Next.js development server (or production server after `npm run build`):
    ```bash
    npm run dev
    ```
@@ -175,7 +173,7 @@ The backend coordinates a 5-node **LangGraph** state graph governed by a Supervi
 
 ## 5. Seeded Accounts & Mock Orders
 
-The database initializes automatically on first run with demo accounts:
+The database initializes automatically on first run with demo accounts and syncs the 10 baseline policy files from `data/kb_docs/`:
 
 | Role | Name | Email | Password |
 |---|---|---|---|
@@ -184,69 +182,56 @@ The database initializes automatically on first run with demo accounts:
 | **Admin** | Sarah Admin | `admin@support.com` | `admin123` |
 
 ### Pre-loaded Mock Orders
-- **Order #4821**: Status: `payment_pending`, Amount: `$149.99` (Wireless Headphones).
-- **Order #7742**: Status: `shipped`, Tracking: `FEDEX-9284710293` (Bluetooth Keyboard).
-- **Order #9103**: Status: `confirmed`, Amount: `$299.00` (Security Hub Kit).
+- **Order #4821**: Status: `payment_pending`, Amount: `$149.99` (Wireless Noise-Canceling Headphones, owned by `customer@example.com`).
+- **Order #7742**: Status: `shipped`, Tracking: `FEDEX-9284710293` (Ergonomic Bluetooth Keyboard, owned by `customer@example.com`).
+- **Order #9103**: Status: `confirmed`, Amount: `$299.00` (Smart Home Security Hub Kit, owned by `alice@example.com`).
 
 ---
 
-## 6. Testing & Evaluation
+## 6. Testing & Production Build
 
-### Running Pytest Suite
-Run the 11-case automated test suite:
+### Backend Pytest Suite
+Run all 20 automated tests:
 ```bash
 cd backend
 python -m pytest tests -v
 ```
-**Test Coverage:**
-- `test_scenario_1_payment_unconfirmed`: Verifies mock order status lookup, policy citation, and confidence resolution.
-- `test_scenario_2_refund_timeline_rag`: Verifies RAG retrieval of refund policy and autonomous response.
-- `test_scenario_3_refund_request_approval`: Verifies sensitive refund triggers human approval record.
-- `test_scenario_4_vague_query_clarification`: Verifies clarifying question is returned without guessing.
-- `test_scenario_6_urgent_legal_threat`: Verifies urgent priority boosting and human specialist assignment.
-- `test_scenario_7_prompt_injection_blocked`: Verifies adversarial jailbreak isolation and quarantine.
-- `test_health_check`: Verifies API uptime.
-- `test_login_seeded_users`: Verifies JWT issuance for customer, agent, and admin roles.
-- `test_customer_registration`: Verifies new user creation.
-- `test_customer_ticket_isolation`: Enforces row-level security (customers cannot view other customers' tickets).
-- `test_ticket_detail_and_agent_logs`: Verifies agent activity trace logging.
 
-### Running Scenario Evaluation Benchmark
-Run the benchmark evaluator:
+### Scenario Evaluation Benchmark
+Run the 8-scenario evaluation benchmark:
 ```bash
+cd backend
 python scripts/evaluate_scenarios.py
 ```
-**Benchmark Results:**
-- **Total Scenarios**: 8
-- **Passed**: 8 / 8 (**100.0%**)
-- **Average Turn Latency**: **112.1 ms**
+
+### Frontend Type-Check & Production Build
+```bash
+cd frontend
+npx tsc --noEmit
+npm run build
+```
 
 ---
 
-## 7. Key Features Demonstrated
+## 7. Key Features
 
-1. **Customer Support Chat (`/chat`)**:
-   - Live chat feed with streaming status updates.
-   - Grounded knowledge base citations rendered directly under AI replies with similarity match percentages.
-   - Quick one-click prompt pills for Section 10 blueprint scenarios.
-   - "Talk to Human" instant escalation button and "Confirm Resolution" button.
+1. **Customer Support Chat (`/chat` & `/chat?ticket_id=...`)**:
+   - Multi-turn conversation with clarification loop persistence.
+   - Grounded knowledge base citations with similarity match percentages.
+   - Ticket category, priority, confidence, and status badges.
+   - "Talk to Human" escalation and "Confirm Resolution" actions.
 
 2. **Customer Ticket Tracking (`/tickets`)**:
    - Filter and search tickets by ID, status, and category.
-   - Full conversational history for each ticket.
+   - Resume any existing ticket conversation directly in `/chat?ticket_id=...`.
 
-3. **Admin Operations Hub (`/admin`)**:
-   - KPI metrics cards: Total Tickets, Open Tickets, AI Resolution Rate (%), Average Confidence, and Average Latency.
-   - Full ticket table with multi-attribute filtering (Status, Priority, Category).
-   - Detailed ticket view (`/admin/tickets/[id]`) featuring an **Agent Activity Timeline** detailing node latencies, decisions, tools executed, and confidence scores.
-   - Staff reply box allowing human support agents to message customers directly.
+3. **Admin Operations Hub (`/admin` & `/admin/tickets/[id]`)**:
+   - KPI cards and Category/Priority distribution charts.
+   - Multi-attribute filtering (Status, Priority, Category, Resolved By, Search).
+   - Detailed ticket view with **Agent Activity Timeline**, staff assignment dropdown, inline sensitive approval buttons, manual escalation, agent re-run, and human reply box.
 
 4. **Sensitive Actions Approval Queue (`/admin/approvals`)**:
-   - Prevents AI agents from performing irreversible financial transactions.
-   - Supervisors review, approve, or reject refunds and order cancellations with audit notes.
+   - Human-in-the-loop review for AI-proposed refunds and order cancellations with supervisor audit notes and mock-order state updates.
 
 5. **Knowledge Base Manager (`/admin/kb`)**:
-   - Ingestion of markdown and text policies into ChromaDB.
-   - Live semantic vector search inspector to evaluate chunk similarity scores and retrieval quality.
-#   A A I A B L  
- 
+   - Upload Markdown/text policy documents (or paste text), delete documents & vectors, and test semantic retrieval with category filtering in the Vector Search Inspector.

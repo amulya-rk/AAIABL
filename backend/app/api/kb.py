@@ -1,3 +1,5 @@
+import re
+import uuid
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
@@ -16,7 +18,8 @@ def upload_knowledge_document(
     db: Session = Depends(get_db)
 ):
     """Upload and ingest a new policy document into ChromaDB and relational metadata (Staff only)."""
-    source_file = f"kb_{doc_in.title.lower().replace(' ', '_')[:30]}.md"
+    slug = re.sub(r"[^a-z0-9]+", "_", doc_in.title.lower()).strip("_")[:30] or "doc"
+    source_file = f"kb_{slug}_{uuid.uuid4().hex[:6]}.md"
     doc = rag_service.ingest_document(
         title=doc_in.title,
         content=doc_in.content,

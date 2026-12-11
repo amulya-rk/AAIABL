@@ -1,38 +1,53 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import Link from "next/link";
 import { api, Ticket, MetricsSummary } from "@/lib/api";
+import { getStoredUser, setAuthSession, User } from "@/lib/auth";
 import {
   LayoutDashboard,
   TrendingUp,
   Clock,
-  CheckCircle2,
-  AlertTriangle,
   Search,
-  Filter,
   Eye,
-  ArrowUpRight,
   ShieldCheck,
   Bot,
-  UserCheck
+  ShieldAlert,
+  AlertCircle
 } from "lucide-react";
 
 export default function AdminDashboardPage() {
   const [metrics, setMetrics] = useState<MetricsSummary | null>(null);
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [priorityFilter, setPriorityFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
+  const [resolvedByFilter, setResolvedByFilter] = useState("all");
+  const [user, setUser] = useState<User | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
 
   useEffect(() => {
-    loadData();
-  }, [statusFilter, priorityFilter, categoryFilter]);
+    const syncAuth = () => {
+      setUser(getStoredUser());
+      setAuthChecked(true);
+    };
+    syncAuth();
+    window.addEventListener("auth-changed", syncAuth);
+    return () => window.removeEventListener("auth-changed", syncAuth);
+  }, []);
 
-  const loadData = async () => {
+  const isStaff = user && (user.role === "agent" || user.role === "admin");
+
+  const loadData = useCallback(async () => {
+    if (!isStaff) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
+    setError(null);
     try {
       const [metricsData, ticketsData] = await Promise.all([
         api.getMetricsSummary(),
@@ -40,14 +55,35 @@ export default function AdminDashboardPage() {
           status: statusFilter !== "all" ? statusFilter : undefined,
           priority: priorityFilter !== "all" ? priorityFilter : undefined,
           category: categoryFilter !== "all" ? categoryFilter : undefined,
+          resolved_by: resolvedByFilter !== "all" ? resolvedByFilter : undefined,
         }),
       ]);
       setMetrics(metricsData);
       setTickets(ticketsData);
-    } catch (err) {
-      console.error("Failed to load admin metrics or tickets:", err);
+    } catch (err: any) {
+      setError(err.message || "Failed to load admin metrics or tickets.");
     } finally {
       setLoading(false);
+    }
+  }, [isStaff, statusFilter, priorityFilter, categoryFilter, resolvedByFilter]);
+
+  useEffect(() => {
+    if (authChecked) {
+      loadData();
+    }
+  }, [authChecked, loadData]);
+
+  const handleStaffDemoLogin = async (role: "agent" | "admin") => {
+    try {
+      const creds =
+        role === "admin"
+          ? { email: "admin@support.com", password: "admin123" }
+          : { email: "agent@support.com", password: "agent123" };
+      const res = await api.login(creds.email, creds.password);
+      setAuthSession(res.access_token, res.user);
+      setUser(res.user);
+    } catch (err: any) {
+      setError(err.message || "Staff login failed.");
     }
   };
 
@@ -91,6 +127,42 @@ export default function AdminDashboardPage() {
     }
   };
 
+  if (authChecked && !isStaff) {
+    return (
+      <div className="max-w-lg mx-auto my-12 bg-white p-8 rounded-2xl border border-slate-200 shadow-sm text-center space-y-4">
+        <div className="w-12 h-12 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+          <ShieldAlert className="w-6 h-6" />
+        </div>
+        <h2 className="text-xl font-bold text-slate-900">Staff Authorization Required</h2>
+        <p className="text-sm text-slate-600">
+          {user
+            ? `You are currently signed in as "${user.role}". Please sign in with an Agent or Admin account to access the Operations Hub.`
+            : "Sign in with a Support Agent or Admin account to manage tickets, approvals, and knowledge base documents."}
+        </p>
+        <div className="flex flex-wrap justify-center gap-3 pt-2">
+          <button
+            onClick={() => handleStaffDemoLogin("agent")}
+            className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold transition"
+          >
+            Demo Agent (Alex)
+          </button>
+          <button
+            onClick={() => handleStaffDemoLogin("admin")}
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition"
+          >
+            Demo Admin (Sarah)
+          </button>
+          <Link
+            href="/login"
+            className="px-4 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold transition"
+          >
+            Login Page
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-8">
       {/* Title & Quick Actions */}
@@ -103,76 +175,142 @@ export default function AdminDashboardPage() {
         <div className="flex items-center gap-2">
           <Link
             href="/admin/approvals"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold shadow-xs transition"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold shadow-sm transition"
           >
             <ShieldCheck className="w-4 h-4 text-amber-600" />
             <span>Sensitive Approvals</span>
           </Link>
           <Link
             href="/admin/kb"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold shadow-xs transition"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold shadow-sm transition"
           >
             <span>Manage Knowledge Base</span>
           </Link>
         </div>
       </div>
 
+      {error && (
+        <div className="p-3 rounded-xl bg-rose-50 text-rose-700 text-xs font-medium border border-rose-200 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4" />
+          <span>{error}</span>
+        </div>
+      )}
+
       {/* KPI Metrics Cards */}
       {metrics && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="text-xs font-bold uppercase tracking-wider">Total Tickets</span>
-              <LayoutDashboard className="w-4 h-4 text-blue-600" />
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-2">
+              <div className="flex items-center justify-between text-slate-500">
+                <span className="text-xs font-bold uppercase tracking-wider">Total Tickets</span>
+                <LayoutDashboard className="w-4 h-4 text-blue-600" />
+              </div>
+              <div className="text-3xl font-extrabold text-slate-900">{metrics.total_tickets}</div>
+              <div className="text-xs text-slate-500">
+                <span className="text-emerald-600 font-semibold">{metrics.open_tickets}</span> currently open
+              </div>
             </div>
-            <div className="text-3xl font-extrabold text-slate-900">{metrics.total_tickets}</div>
-            <div className="text-xs text-slate-500">
-              <span className="text-emerald-600 font-semibold">{metrics.open_tickets}</span> currently open
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-2">
+              <div className="flex items-center justify-between text-slate-500">
+                <span className="text-xs font-bold uppercase tracking-wider">AI Resolution Rate</span>
+                <Bot className="w-4 h-4 text-emerald-600" />
+              </div>
+              <div className="text-3xl font-extrabold text-emerald-600">{metrics.ai_resolution_rate}%</div>
+              <div className="text-xs text-slate-500">
+                {metrics.ai_resolved_count} AI / {metrics.human_resolved_count} Human resolved
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-2">
+              <div className="flex items-center justify-between text-slate-500">
+                <span className="text-xs font-bold uppercase tracking-wider">Avg AI Confidence</span>
+                <TrendingUp className="w-4 h-4 text-indigo-600" />
+              </div>
+              <div className="text-3xl font-extrabold text-indigo-600">
+                {(metrics.avg_confidence * 100).toFixed(0)}%
+              </div>
+              <div className="text-xs text-slate-500">
+                Grounded threshold: <span className="font-semibold text-slate-700">70%</span>
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-2">
+              <div className="flex items-center justify-between text-slate-500">
+                <span className="text-xs font-bold uppercase tracking-wider">Avg Node Latency</span>
+                <Clock className="w-4 h-4 text-amber-600" />
+              </div>
+              <div className="text-3xl font-extrabold text-slate-900">
+                {metrics.avg_response_time_ms.toFixed(1)}ms
+              </div>
+              <div className="text-xs text-slate-500">
+                <span className="text-rose-600 font-semibold">{metrics.escalated_count}</span> cases escalated
+              </div>
             </div>
           </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="text-xs font-bold uppercase tracking-wider">AI Resolution Rate</span>
-              <Bot className="w-4 h-4 text-emerald-600" />
-            </div>
-            <div className="text-3xl font-extrabold text-emerald-600">{metrics.ai_resolution_rate}%</div>
-            <div className="text-xs text-slate-500">
-              Target: 40-60% (Blueprint Milestone)
-            </div>
-          </div>
+          {/* Category & Priority Analytics Breakdown */}
+          {metrics.total_tickets > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Category Distribution
+                </h3>
+                <div className="space-y-2">
+                  {Object.entries(metrics.category_distribution).map(([cat, cnt]) => {
+                    const pct = Math.round((cnt / Math.max(metrics.total_tickets, 1)) * 100);
+                    return (
+                      <div key={cat} className="space-y-1">
+                        <div className="flex justify-between text-xs">
+                          <span className="font-semibold text-slate-700">{cat}</span>
+                          <span className="font-mono text-slate-500">{cnt} ({pct}%)</span>
+                        </div>
+                        <div className="w-full bg-slate-100 rounded-full h-2">
+                          <div className="bg-blue-600 h-2 rounded-full" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
 
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="text-xs font-bold uppercase tracking-wider">Avg AI Confidence</span>
-              <TrendingUp className="w-4 h-4 text-indigo-600" />
+              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Priority Distribution
+                </h3>
+                <div className="space-y-2">
+                  {Object.entries(metrics.priority_distribution).map(([pri, cnt]) => {
+                    const pct = Math.round((cnt / Math.max(metrics.total_tickets, 1)) * 100);
+                    const barColor =
+                      pri === "Urgent"
+                        ? "bg-rose-500"
+                        : pri === "High"
+                        ? "bg-orange-500"
+                        : pri === "Medium"
+                        ? "bg-blue-500"
+                        : "bg-slate-400";
+                    return (
+                      <div key={pri} className="space-y-1">
+                        <div className="flex justify-between text-xs">
+                          <span className="font-semibold text-slate-700">{pri}</span>
+                          <span className="font-mono text-slate-500">{cnt} ({pct}%)</span>
+                        </div>
+                        <div className="w-full bg-slate-100 rounded-full h-2">
+                          <div className={`${barColor} h-2 rounded-full`} style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-            <div className="text-3xl font-extrabold text-indigo-600">
-              {(metrics.avg_confidence * 100).toFixed(0)}%
-            </div>
-            <div className="text-xs text-slate-500">
-              Grounded threshold: <span className="font-semibold text-slate-700">70%</span>
-            </div>
-          </div>
-
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-2">
-            <div className="flex items-center justify-between text-slate-500">
-              <span className="text-xs font-bold uppercase tracking-wider">Avg Response Time</span>
-              <Clock className="w-4 h-4 text-amber-600" />
-            </div>
-            <div className="text-3xl font-extrabold text-slate-900">
-              {metrics.avg_response_time_ms ? `${metrics.avg_response_time_ms.toFixed(0)}ms` : "110ms"}
-            </div>
-            <div className="text-xs text-slate-500">
-              <span className="text-rose-600 font-semibold">{metrics.escalated_count}</span> cases escalated to humans
-            </div>
-          </div>
-        </div>
+          )}
+        </>
       )}
 
       {/* Ticket List and Filters */}
       <div className="space-y-4">
-        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[240px]">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
             <input
@@ -225,11 +363,21 @@ export default function AdminDashboardPage() {
               <option value="Technical">Technical</option>
               <option value="Other">Other</option>
             </select>
+
+            <select
+              value={resolvedByFilter}
+              onChange={(e) => setResolvedByFilter(e.target.value)}
+              className="px-3 py-2 border border-slate-200 rounded-lg text-xs bg-white text-slate-700 font-medium"
+            >
+              <option value="all">Resolved By: All</option>
+              <option value="ai">Resolved By: AI</option>
+              <option value="human">Resolved By: Human</option>
+            </select>
           </div>
         </div>
 
         {/* Tickets Table */}
-        <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           {loading ? (
             <div className="text-center py-12 text-slate-500 text-sm animate-pulse">
               Loading support tickets...
@@ -249,6 +397,7 @@ export default function AdminDashboardPage() {
                     <th className="px-6 py-3.5 font-bold">Category</th>
                     <th className="px-6 py-3.5 font-bold">Priority</th>
                     <th className="px-6 py-3.5 font-bold">Status</th>
+                    <th className="px-6 py-3.5 font-bold">Assignee</th>
                     <th className="px-6 py-3.5 font-bold">AI Conf.</th>
                     <th className="px-6 py-3.5 font-bold">Resolved By</th>
                     <th className="px-6 py-3.5 font-bold text-right">Action</th>
@@ -281,6 +430,9 @@ export default function AdminDashboardPage() {
                         <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${getStatusBadge(t.status)}`}>
                           {t.status.replace(/_/g, " ")}
                         </span>
+                      </td>
+                      <td className="px-6 py-4 text-xs text-slate-600">
+                        {t.assigned_to_name || <span className="text-slate-400">—</span>}
                       </td>
                       <td className="px-6 py-4 font-mono text-xs font-bold text-slate-700">
                         {(t.ai_confidence * 100).toFixed(0)}%

@@ -1,18 +1,19 @@
 import uuid
 import datetime
+from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.db.models import User
-from app.schemas import UserRegister, UserLogin, TokenResponse, UserOut
+from app.schemas import UserRegister, UserLogin, TokenResponse, UserOut, UserBriefOut
 from app.core.security import hash_password, verify_password, create_access_token
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_current_staff
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 @router.post("/register", response_model=TokenResponse)
 def register(user_in: UserRegister, db: Session = Depends(get_db)):
-    """Register a new customer account."""
+    """Register a new customer account (public registration always assigns customer role)."""
     existing = db.query(User).filter(User.email == user_in.email).first()
     if existing:
         raise HTTPException(
@@ -20,7 +21,7 @@ def register(user_in: UserRegister, db: Session = Depends(get_db)):
             detail="Email is already registered."
         )
 
-    role = user_in.role if user_in.role in ["customer", "agent", "admin"] else "customer"
+    role = "customer"
     user = User(
         id=str(uuid.uuid4()),
         name=user_in.name,
@@ -61,3 +62,12 @@ def login(credentials: UserLogin, db: Session = Depends(get_db)):
 def get_me(current_user: User = Depends(get_current_user)):
     """Retrieve details of currently logged-in user."""
     return UserOut.model_validate(current_user)
+
+@router.get("/staff", response_model=List[UserBriefOut])
+def list_staff_users(
+    current_user: User = Depends(get_current_staff),
+    db: Session = Depends(get_db)
+):
+    """List support agents and admins for ticket assignment (Staff only)."""
+    staff = db.query(User).filter(User.role.in_(["agent", "admin"])).order_by(User.name).all()
+    return [UserBriefOut.model_validate(u) for u in staff]

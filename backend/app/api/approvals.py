@@ -3,7 +3,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from app.db.session import get_db
-from app.db.models import User, Approval, Ticket
+from app.db.models import User, Approval, Ticket, MockOrder
 from app.schemas import ApprovalOut, ApprovalDecision, TicketUpdate
 from app.api.deps import get_current_staff
 from app.services.ticket_service import TicketService
@@ -53,10 +53,23 @@ def decide_approval(
     if approval.status != "pending":
         raise HTTPException(status_code=400, detail=f"Approval has already been {approval.status}")
 
-    new_status = "approved" if decision_in.decision.lower() == "approve" else "rejected"
+    decision_clean = decision_in.decision.strip().lower()
+    if decision_clean not in ["approve", "reject"]:
+        raise HTTPException(status_code=400, detail="Decision must be 'approve' or 'reject'")
+
+    new_status = "approved" if decision_clean == "approve" else "rejected"
     approval.status = new_status
     approval.approved_by = current_user.id
     approval.resolved_at = datetime.datetime.now(datetime.timezone.utc)
+
+    # Apply business action side-effect on approval
+    details = approval.details_dict
+    order_number = details.get("order_number")
+    if new_status == "approved" and approval.action == "order_cancellation" and order_number:
+        order = db.query(MockOrder).filter(MockOrder.order_number == str(order_number).lstrip("#")).first()
+        if order:
+            order.status = "cancelled"
+
     db.commit()
     db.refresh(approval)
 
@@ -82,6 +95,7 @@ def decide_approval(
             ticket.resolved_at = datetime.datetime.now(datetime.timezone.utc)
         else:
             ticket.status = "in_progress_human"
+            ticket.resolved_by = None
         db.commit()
 
     logger.info(f"Approval #{approval.id} {new_status} by {current_user.name}")

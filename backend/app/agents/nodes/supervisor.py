@@ -13,8 +13,8 @@ def supervisor_post_classification_route(state: SupportAgentState) -> Literal["r
         logger.info("Supervisor: Clarification needed. Ending turn to prompt user.")
         return "end_clarification"
 
-    if state.get("intent") == "prompt_injection_blocked":
-        logger.info("Supervisor: Prompt injection blocked. Routing to escalation.")
+    if state.get("intent") == "prompt_injection_blocked" or state.get("needs_human"):
+        logger.info("Supervisor: Security block or human escalation requested. Routing to escalation.")
         return "escalation"
 
     if state.get("sentiment") == "angry" and state.get("priority") == "Urgent":

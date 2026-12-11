@@ -111,6 +111,8 @@ def init_db():
             db.add(order_9103)
 
         db.commit()
+        from app.services.rag_service import rag_service
+        rag_service.sync_default_kb(db)
         logger.info("Database schema initialized and seed data ready.")
     except Exception as e:
         db.rollback()
